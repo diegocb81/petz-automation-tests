@@ -1,49 +1,36 @@
 package br.com.petz.steps;
 
 import br.com.petz.core.DriverFactory;
+import io.cucumber.java.After;
 import io.cucumber.java.pt.*;
+import org.apache.commons.io.FileUtils;
 import org.openqa.selenium.*;
-import org.openqa.selenium.support.ui.ExpectedConditions;
-import org.openqa.selenium.support.ui.WebDriverWait;
-
+import org.openqa.selenium.support.ui.*;
+import java.io.File;
+import java.io.IOException;
 import java.time.Duration;
-import java.util.Set;
 
 public class CompraSteps {
 
     WebDriver driver = DriverFactory.getDriver();
+    String valorProduto;
+    String valorSacola;
 
     @Dado("que estou na página inicial da Petz")
     public void acessarPaginaInicial() {
         driver.get("https://www.petz.com.br");
 
-        // Fecha pop-up de notificação, se existir
-        try {
-            WebElement popupFechar = driver.findElement(By.cssSelector(".popup-close, .notification-close"));
-            if (popupFechar.isDisplayed()) {
-                popupFechar.click();
-            }
-        } catch (NoSuchElementException ignored) {}
-
-        // Aceita cookies, se botão estiver visível
-        try {
-            WebElement aceitarCookies = driver.findElement(By.cssSelector("button[data-testid='cookie-accept'], .btn-accept-cookies"));
-            if (aceitarCookies.isDisplayed()) {
-                aceitarCookies.click();
-            }
-        } catch (NoSuchElementException ignored) {}
+        // Limpa interferências visuais
+        limparInterferenciasVisuais();
 
         // Fecha abas extras, se houver
         String abaPrincipal = driver.getWindowHandle();
-        Set<String> todasAsAbas = driver.getWindowHandles();
-
-        for (String aba : todasAsAbas) {
+        for (String aba : driver.getWindowHandles()) {
             if (!aba.equals(abaPrincipal)) {
                 driver.switchTo().window(aba);
                 driver.close();
             }
         }
-
         driver.switchTo().window(abaPrincipal);
     }
 
@@ -54,27 +41,60 @@ public class CompraSteps {
         campoBusca.submit();
     }
 
-    public void fecharBannerCookiesSePresente() {
+    public void limparInterferenciasVisuais() {
+        WebDriverWait wait = new WebDriverWait(driver, Duration.ofSeconds(5));
+
+        // Aceita cookies, se visível
         try {
-            WebDriverWait wait = new WebDriverWait(driver, Duration.ofSeconds(5));
-            WebElement botaoFechar = wait.until(ExpectedConditions.elementToBeClickable(
-                    By.id("onetrust-close-btn-container")
+            WebElement aceitarCookies = wait.until(ExpectedConditions.elementToBeClickable(
+                    By.cssSelector("button[data-testid='cookie-accept'], .btn-accept-cookies")
             ));
-            botaoFechar.click();
-        } catch (TimeoutException e) {
-            // Banner não apareceu, segue o fluxo
+            aceitarCookies.click();
+            System.out.println("✅ Cookies aceitos.");
+        } catch (TimeoutException ignored) {
+            System.out.println("⚠️ Nenhum banner de cookies visível.");
+        }
+
+        // Fecha pop-up de notificação, se visível
+        try {
+            WebElement popupFechar = wait.until(ExpectedConditions.elementToBeClickable(
+                    By.cssSelector(".popup-close, .notification-close")
+            ));
+            popupFechar.click();
+            System.out.println("✅ Pop-up de notificação fechado.");
+        } catch (TimeoutException ignored) {
+            System.out.println("⚠️ Nenhum pop-up de notificação visível.");
         }
     }
 
     @Quando("seleciono o primeiro produto da lista")
     public void seleciono_o_primeiro_produto_da_lista() {
-        fecharBannerCookiesSePresente(); // 👈 chama aqui
-        WebDriverWait wait = new WebDriverWait(driver, Duration.ofSeconds(15));
-        WebElement produto = wait.until(ExpectedConditions.elementToBeClickable(
-                By.cssSelector("a[href*='escada-baw-e-miaw-grafite']")
-        ));
-        ((JavascriptExecutor) driver).executeScript("arguments[0].scrollIntoView(true);", produto);
-        produto.click();
+        limparInterferenciasVisuais();
+        WebDriverWait wait = new WebDriverWait(driver, Duration.ofSeconds(30));
+
+        try {
+            WebElement produto = wait.until(ExpectedConditions.elementToBeClickable(
+                    By.cssSelector("a[href*='escada-baw-e-miaw-grafite']")
+            ));
+
+            ((JavascriptExecutor) driver).executeScript("arguments[0].scrollIntoView({block: 'center'});", produto);
+            produto.click();
+
+            // ✅ Verifica se a página do produto foi carregada
+            wait.until(ExpectedConditions.titleContains("Escada Baw & Miaw"));
+
+            // ✅ Aguarda o preço aparecer para garantir que o DOM está pronto
+            wait.until(ExpectedConditions.visibilityOfElementLocated(
+                    By.cssSelector("p.ptz-card-price.ptz-card-price-showcase")
+            ));
+
+            System.out.println("✅ Produto selecionado com sucesso.");
+
+        } catch (TimeoutException e) {
+            System.out.println("❌ Falha ao selecionar o produto.");
+            tirarScreenshot("erro_selecao_produto.png");
+            throw e;
+        }
     }
 
     @Quando("adiciono o produto ao carrinho")
@@ -82,34 +102,59 @@ public class CompraSteps {
         WebDriverWait wait = new WebDriverWait(driver, Duration.ofSeconds(30));
 
         try {
-            // (1) Se necessário, trocar para o iframe
-            // driver.switchTo().frame("iframe-id");
+            // Aguarda o preço aparecer e extrai o valor
+            WebElement preco = wait.until(ExpectedConditions.visibilityOfElementLocated(
+                    By.cssSelector("p.ptz-card-price.ptz-card-price-showcase")
+            ));
+            valorProduto = preco.getText()
+                    .replace("A partir de", "")
+                    .replace("\u00a0", " ")
+                    .replace("R$", "R$")
+                    .trim();
+            System.out.println("💰 Valor do produto: " + valorProduto);
 
-            // (2) Localiza o botão
-            WebElement botao = wait.until(ExpectedConditions.presenceOfElementLocated(
-                    By.cssSelector("button[data-testid='ptz-button-adicionar-à-sacola']")
+            // Remove interferências visuais
+            limparInterferenciasVisuais();
+
+            // Aguarda sumir qualquer loader/modal
+            wait.until(ExpectedConditions.invisibilityOfElementLocated(
+                    By.cssSelector(".loader, .overlay, .modal")
             ));
 
-            // (3) Aguarda que overlays desapareçam
-            wait.until(ExpectedConditions.invisibilityOfElementLocated(By.cssSelector(".loader, .overlay, .modal")));
+            // Aguarda botão estar presente no DOM
+            By botaoAdicionarSelector = By.cssSelector("button[data-testid='ptz-button-adicionar-à-sacola']");
+            wait.until(ExpectedConditions.presenceOfElementLocated(botaoAdicionarSelector));
 
-            // (4) Scroll até o botão
-            ((JavascriptExecutor) driver).executeScript("arguments[0].scrollIntoView({block: 'center'});", botao);
+            // Aguarda visibilidade e clicabilidade
+            WebElement botaoAdicionar = wait.until(ExpectedConditions.visibilityOfElementLocated(botaoAdicionarSelector));
+            wait.until(ExpectedConditions.elementToBeClickable(botaoAdicionar));
 
-            // (5) Aguarda visibilidade e clique
-            wait.until(ExpectedConditions.visibilityOf(botao));
-            wait.until(ExpectedConditions.elementToBeClickable(botao));
+            // Rola até o botão
+            ((JavascriptExecutor) driver).executeScript("arguments[0].scrollIntoView({block: 'center'});", botaoAdicionar);
 
-            // (6) Clica via JavaScript
-            ((JavascriptExecutor) driver).executeScript("arguments[0].click();", botao);
+            // Clica via JavaScript
+            ((JavascriptExecutor) driver).executeScript("arguments[0].click();", botaoAdicionar);
 
-            // (7) Se usou iframe, volte para o contexto principal
-            // driver.switchTo().defaultContent();
+            System.out.println("🛒 Produto adicionado ao carrinho com sucesso.");
 
-        } catch (Exception e) {
-            System.out.println("❌ Falha ao clicar no botão 'Adicionar à sacola'.");
-            e.printStackTrace();
+        } catch (TimeoutException e) {
+            System.out.println("❌ Timeout ao tentar adicionar o produto ao carrinho.");
+            System.out.println("🔗 URL atual: " + driver.getCurrentUrl());
+            System.out.println("📄 Título atual: " + driver.getTitle());
+            tirarScreenshot("erro_adicionar_sacola.png");
             throw e;
+        }
+    }
+
+    public void tirarScreenshot(String nomeArquivo) {
+        try {
+            File screenshot = ((TakesScreenshot) driver).getScreenshotAs(OutputType.FILE);
+            File destino = new File("target/screenshots/" + nomeArquivo);
+            FileUtils.copyFile(screenshot, destino);
+            System.out.println("📸 Screenshot salvo em: " + destino.getAbsolutePath());
+        } catch (IOException ex) {
+            System.out.println("⚠️ Falha ao salvar screenshot.");
+            ex.printStackTrace();
         }
     }
 
@@ -119,29 +164,32 @@ public class CompraSteps {
         iconeCarrinho.click();
     }
 
-    @Quando("clico em {string}")
-    public void clico_em(String textoBotao) {
-        WebElement botao = driver.findElement(By.xpath("//button[contains(text(),'" + textoBotao + "')]"));
-        botao.click();
+    @Então("o valor da sacola deve ser igual ao valor do produto")
+    public void verificar_valor_da_sacola() {
+        WebDriverWait wait = new WebDriverWait(driver, Duration.ofSeconds(15));
+
+        try {
+            WebElement precoSacola = wait.until(ExpectedConditions.visibilityOfElementLocated(
+                    By.cssSelector(".cart-item-price") // ajuste conforme necessário
+            ));
+            valorSacola = precoSacola.getText().trim();
+            System.out.println("🛒 Valor na sacola: " + valorSacola);
+
+            if (valorProduto.equals(valorSacola)) {
+                System.out.println("✅ Os valores estão corretos.");
+            } else {
+                throw new AssertionError("❌ Valor do produto (" + valorProduto + ") é diferente do valor na sacola (" + valorSacola + ")");
+            }
+
+        } catch (Exception e) {
+            System.out.println("❌ Falha ao verificar valor da sacola.");
+            e.printStackTrace();
+            throw e;
+        }
     }
 
-    @Quando("preencho os dados de entrega e pagamento")
-    public void preencho_os_dados_de_entrega_e_pagamento() {
-        // Simulação de preenchimento — ajuste conforme os campos reais
-        driver.findElement(By.id("cep")).sendKeys("88000000");
-        driver.findElement(By.id("endereco")).sendKeys("Rua Teste, 123");
-        driver.findElement(By.id("pagamento-cartao")).click();
-    }
-
-    @Quando("confirmo a compra")
-    public void confirmo_a_compra() {
-        driver.findElement(By.id("confirmar-pedido")).click();
-    }
-
-    @Então("vejo a mensagem {string}")
-    public void vejo_a_mensagem(String mensagemEsperada) {
-        WebElement mensagem = driver.findElement(By.xpath("//*[contains(text(),'" + mensagemEsperada + "')]"));
-        assert mensagem.isDisplayed();
+    @After
+    public void encerrarDriver() {
         driver.quit();
     }
 }
